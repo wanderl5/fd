@@ -534,12 +534,68 @@ impl WorkerState {
                 }
 
                 // Filter out unwanted extensions.
-                if let Some(ref exts_regex) = config.extensions {
-                    if let Some(path_str) = entry_path.file_name() {
-                        if !exts_regex.is_match(&filesystem::osstr_to_bytes(path_str)) {
-                            return WalkState::Continue;
+                if let Some(ref ext_filter) = config.extensions {
+                    let is_dir = entry
+                        .file_type()
+                        .map(|ft| ft.is_dir())
+                        .unwrap_or(false);
+
+                    // 目录不应被无扩展名条件命中
+                    // 如果是目录且只指定了无扩展名条件，跳过
+                    if is_dir && ext_filter.match_no_extension && ext_filter.regex_set.is_none() {
+                        return WalkState::Continue;
+                    }
+
+                    // 获取文件名
+                    let file_name = match entry_path.file_name() {
+                        Some(name) => name,
+                        None => return WalkState::Continue,
+                    };
+
+                    let file_name_bytes = filesystem::osstr_to_bytes(file_name);
+
+                    // 检查是否满足无扩展名条件
+                    let matches_no_ext = if ext_filter.match_no_extension && !is_dir {
+                        // 判断文件是否无扩展名
+                        // 无扩展名的定义（与用户直觉一致，类似正则 ^[^.]+$ 或 \.$）：
+                        // 1. 文件名中完全不包含 '.' 字符（如 "aa"），或者
+                        // 2. 文件名以 '.' 结尾且只有一个 '.'（如 "file."）
+                        // 不包括：
+                        // - 以 '.' 开头且有后续字符的文件（如 ".hidden"）
+                        // - 有多个 '.' 且最后一个 '.' 后有字符的文件（如 "a.b.txt"）
+                        if let Some(file_name_str) = file_name.to_str() {
+                            // 检查是否不包含 '.'，或者以 '.' 结尾
+                            let has_dot = file_name_str.contains('.');
+                            if !has_dot {
+                                true  // 完全没有 '.'，无扩展名
+                            } else {
+                                // 有 '.'，检查是否以 '.' 结尾（如 "file."）
+                                // 或者以 '.' 开头但只有一个 '.'（如 ".hidden" 不算，因为它有其他字符）
+                                let ends_with_dot = file_name_str.ends_with('.');
+                                let starts_with_dot = file_name_str.starts_with('.');
+                                
+                                // "file." → ends_with_dot = true, starts_with_dot = false → 匹配
+                                // ".hidden" → ends_with_dot = false, starts_with_dot = true → 不匹配
+                                // "." → 这是当前目录/上级目录，不会出现在文件名中
+                                ends_with_dot && !starts_with_dot
+                            }
+                        } else {
+                            // 无效的 UTF-8 文件名，保守处理为不匹配
+                            false
                         }
                     } else {
+                        false
+                    };
+
+                    // 检查是否满足具体扩展名匹配
+                    let matches_specific_ext = ext_filter
+                        .regex_set
+                        .as_ref()
+                        .map(|regex| regex.is_match(&file_name_bytes))
+                        .unwrap_or(false);
+
+                    // 结果取 OR（任一满足即可）
+                    if !matches_no_ext && !matches_specific_ext {
                         return WalkState::Continue;
                     }
                 }
