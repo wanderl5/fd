@@ -1725,6 +1725,39 @@ fn format() {
     );
 }
 
+#[test]
+fn format_metadata() {
+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+
+    // Test size placeholder
+    let output = te.output(&["a.foo", "--format", "size={size}"]);
+    assert!(output.contains("size="));
+    assert!(!output.ends_with("size=\n")); // Should have a size value
+
+    // Test type placeholder for file
+    te.assert_output(
+        &["a.foo", "--format", "type={type}"],
+        "type=file",
+    );
+
+    // Test type placeholder for directory
+    te.assert_output(
+        &["one", "--format", "type={type}"],
+        "type=directory",
+    );
+
+    // Test mtime placeholder
+    let output = te.output(&["a.foo", "--format", "mtime={mtime}"]);
+    assert!(output.contains("mtime="));
+    assert!(!output.ends_with("mtime=\n")); // Should have a time value
+
+    // Test all metadata placeholders together
+    let output = te.output(&["a.foo", "--format", "size={size}, type={type}, mtime={mtime}"]);
+    assert!(output.contains("size="));
+    assert!(output.contains("type=file"));
+    assert!(output.contains("mtime="));
+}
+
 /// Shell script execution (--exec)
 #[test]
 fn test_exec() {

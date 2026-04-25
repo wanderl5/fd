@@ -3,8 +3,10 @@ mod input;
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fmt::{self, Display, Formatter};
+use std::fs::{FileType, Metadata};
 use std::path::{Component, Path, Prefix};
 use std::sync::OnceLock;
+use std::time::SystemTime;
 
 use aho_corasick::AhoCorasick;
 
@@ -21,6 +23,9 @@ pub enum Token {
     Parent,
     NoExt,
     BasenameNoExt,
+    Size,
+    Type,
+    Mtime,
     Text(String),
 }
 
@@ -32,9 +37,13 @@ impl Display for Token {
             Token::Parent => f.write_str("{//}")?,
             Token::NoExt => f.write_str("{.}")?,
             Token::BasenameNoExt => f.write_str("{/.}")?,
+            Token::Size => f.write_str("{size}")?,
+            Token::Type => f.write_str("{type}")?,
+            Token::Mtime => f.write_str("{mtime}")?,
             Token::Text(ref string) => f.write_str(string)?,
         }
-        Ok(())
+        Ok(
+    )
     }
 }
 
@@ -62,7 +71,7 @@ impl FormatTemplate {
         let mut remaining = fmt;
         let mut buf = String::new();
         let placeholders = PLACEHOLDERS.get_or_init(|| {
-            AhoCorasick::new(["{{", "}}", "{}", "{/}", "{//}", "{.}", "{/.}"]).unwrap()
+            AhoCorasick::new(["{{", "}}", "{}", "{/}", "{//}", "{.}", "{/.}", "{size}", "{type}", "{mtime}"]).unwrap()
         });
         while let Some(m) = placeholders.find(remaining) {
             match m.pattern().as_u32() {
@@ -131,6 +140,9 @@ impl FormatTemplate {
                         Placeholder => {
                             s.push(Self::replace_separator(path.as_ref(), path_separator))
                         }
+                        Size => s.push(Self::get_file_size(path)),
+                        Type => s.push(Self::get_file_type(path)),
+                        Mtime => s.push(Self::get_file_mtime(path)),
                         Text(string) => s.push(string),
                     }
                 }
@@ -138,6 +150,97 @@ impl FormatTemplate {
             }
             Self::Text(ref text) => OsString::from(text),
         }
+    }
+
+    /// Get file size in bytes as string, empty if metadata not available
+    fn get_file_size(path: &Path) -> OsString {
+        match path.metadata() {
+            Ok(metadata) => OsString::from(metadata.len().to_string()),
+            Err(_) => OsString::new(),
+        }
+    }
+
+    /// Get file type as string, unknown if type not determinable
+    fn get_file_type(path: &Path) -> OsString {
+        match path.symlink_metadata() {
+            Ok(metadata) => {
+                let file_type = metadata.file_type();
+                if file_type.is_file() {
+                    OsString::from("file")
+                } else if file_type.is_dir() {
+                    OsString::from("directory")
+                } else if file_type.is_symlink() {
+                    OsString::from("symlink")
+                } else if Self::is_block_device(&file_type) {
+                    OsString::from("block-device")
+                } else if Self::is_char_device(&file_type) {
+                    OsString::from("char-device")
+                } else if Self::is_pipe(&file_type) {
+                    OsString::from("pipe")
+                } else if Self::is_socket(&file_type) {
+                    OsString::from("socket")
+                } else {
+                    OsString::from("unknown")
+                }
+            }
+            Err(_) => OsString::from("unknown"),
+        }
+    }
+
+    /// Get file modification time as ISO 8601 string, empty if not available
+    fn get_file_mtime(path: &Path) -> OsString {
+        match path.metadata() {
+            Ok(metadata) => match metadata.modified() {
+                Ok(time) => {
+                    use jiff::{Timestamp, Zoned};
+                    let zoned = Zoned::from(time);
+                    let timestamp: Timestamp = zoned.into();
+                    OsString::from(timestamp.to_string())
+                }
+                Err(_) => OsString::new(),
+            },
+            Err(_) => OsString::new(),
+        }
+    }
+
+    #[cfg(any(unix, target_os = "redox"))]
+    fn is_block_device(ft: &FileType) -> bool {
+        ft.is_block_device()
+    }
+
+    #[cfg(windows)]
+    fn is_block_device(_: &FileType) -> bool {
+        false
+    }
+
+    #[cfg(any(unix, target_os = "redox"))]
+    fn is_char_device(ft: &FileType) -> bool {
+        ft.is_char_device()
+    }
+
+    #[cfg(windows)]
+    fn is_char_device(_: &FileType) -> bool {
+        false
+    }
+
+    #[cfg(any(unix, target_os = "redox"))]
+    fn is_socket(ft: &FileType) -> bool {
+        ft.is_socket()
+    }
+
+    #[cfg(windows)]
+    fn is_socket(_: &FileType) -> bool {
+        false
+    }
+
+    #[cfg(any(unix, target_os = "redox"))]
+    fn is_pipe(ft: &FileType) -> bool {
+        ft.is_fifo()
+    }
+
+    #[cfg(windows)]
+    fn is_pipe(_: &FileType) -> bool {
+        false
     }
 
     /// Replace the path separator in the input with the custom separator string. If path_separator
@@ -206,6 +309,9 @@ fn token_from_pattern_id(id: u32) -> Token {
         4 => Parent,
         5 => NoExt,
         6 => BasenameNoExt,
+        7 => Size,
+        8 => Type,
+        9 => Mtime,
         _ => unreachable!(),
     }
 }
@@ -243,6 +349,9 @@ mod fmt_tests {
             parent={//} \
             noExt={.} \
             basenameNoExt={/.} \
+            size={size} \
+            type={type} \
+            mtime={mtime} \
             }}",
         );
         assert_eq!(
@@ -258,6 +367,12 @@ mod fmt_tests {
                 NoExt,
                 Text(" basenameNoExt=".into()),
                 BasenameNoExt,
+                Text(" size=".into()),
+                Size,
+                Text(" type=".into()),
+                Type,
+                Text(" mtime=".into()),
+                Mtime,
                 Text(" }".into()),
             ])
         );
@@ -268,14 +383,53 @@ mod fmt_tests {
         path.push("file.txt");
 
         let expanded = templ.generate(&path, Some("/")).into_string().unwrap();
+        // Check that the string contains the expected parts
+        assert!(expanded.contains("path=a/folder/file.txt"));
+        assert!(expanded.contains("basename=file.txt"));
+        assert!(expanded.contains("parent=a/folder"));
+        assert!(expanded.contains("noExt=a/folder/file"));
+        assert!(expanded.contains("basenameNoExt=file"));
+        assert!(expanded.contains("size="));
+        assert!(expanded.contains("type=file"));
+        assert!(expanded.contains("mtime="));
+    }
 
-        assert_eq!(
-            expanded,
-            "{path=a/folder/file.txt \
-            basename=file.txt \
-            parent=a/folder \
-            noExt=a/folder/file \
-            basenameNoExt=file }"
-        );
+    #[test]
+    fn test_metadata_placeholders() {
+        use Token::*;
+
+        // Test size placeholder
+        let size_templ = FormatTemplate::parse("size={size}");
+        let mut path = PathBuf::new();
+        path.push("test_file.txt");
+        // Create a test file
+        std::fs::write(&path, "test content").unwrap();
+        let size_result = size_templ.generate(&path, None).into_string().unwrap();
+        assert!(size_result.starts_with("size="));
+        assert!(!size_result.ends_with("size=")); // Should have a size value
+        std::fs::remove_file(&path).unwrap();
+
+        // Test type placeholder
+        let type_templ = FormatTemplate::parse("type={type}");
+        // Test file type
+        std::fs::write(&path, "test content").unwrap();
+        let file_type_result = type_templ.generate(&path, None).into_string().unwrap();
+        assert_eq!(file_type_result, "type=file");
+        std::fs::remove_file(&path).unwrap();
+
+        // Test directory type
+        let dir_path = PathBuf::from("test_dir");
+        std::fs::create_dir(&dir_path).unwrap();
+        let dir_type_result = type_templ.generate(&dir_path, None).into_string().unwrap();
+        assert_eq!(dir_type_result, "type=directory");
+        std::fs::remove_dir(&dir_path).unwrap();
+
+        // Test mtime placeholder
+        let mtime_templ = FormatTemplate::parse("mtime={mtime}");
+        std::fs::write(&path, "test content").unwrap();
+        let mtime_result = mtime_templ.generate(&path, None).into_string().unwrap();
+        assert!(mtime_result.starts_with("mtime="));
+        assert!(!mtime_result.ends_with("mtime=")); // Should have a time value
+        std::fs::remove_file(&path).unwrap();
     }
 }
