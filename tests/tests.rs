@@ -1491,6 +1491,124 @@ fn test_no_extension() {
     );
 }
 
+/// Test --extension '' for files without extension
+#[test]
+fn test_extension_no_extension() {
+    let te = TestEnv::new(
+        DEFAULT_DIRS,
+        &["a.foo", "aa", "one/b.foo", "one/bb", "one/two/three/d", "note.txt"],
+    );
+
+    // 1. --extension '' 只返回无扩展名的普通文件（不包含目录）
+    // 注意：symlink 是测试环境自动创建的符号链接，指向 one/two 目录
+    // 符号链接本身的文件名 "symlink" 不包含 '.'，所以会被匹配
+    te.assert_output(
+        &["--extension", ""],
+        "aa
+        one/bb
+        one/two/three/d
+        symlink",
+    );
+
+    // 2. --extension '.' 等同于 --extension ''
+    te.assert_output(
+        &["--extension", "."],
+        "aa
+        one/bb
+        one/two/three/d
+        symlink",
+    );
+
+    // 3. --extension '' --extension 'txt' 返回无扩展名文件和 .txt 文件的并集
+    te.assert_output(
+        &["--extension", "", "--extension", "txt"],
+        "aa
+        note.txt
+        one/bb
+        one/two/three/d
+        symlink",
+    );
+
+    // 4. 目录不应被无扩展名条件命中
+    // 验证：同时指定 --type directory 和 --extension '' 应该返回空（因为目录没有扩展名的概念）
+    te.assert_output(&["--type", "directory", "--extension", ""], "");
+
+    // 5. 与名称匹配组合
+    te.assert_output(
+        &["--extension", "", "a"],
+        "aa",
+    );
+
+    // 6. 与 --type file 组合（过滤掉符号链接）
+    te.assert_output(
+        &["--type", "file", "--extension", ""],
+        "aa
+        one/bb
+        one/two/three/d",
+    );
+}
+
+/// Test --extension '' with hidden files
+#[test]
+fn test_extension_no_extension_hidden() {
+    let te = TestEnv::new(
+        &[],
+        &[
+            "regular_file",
+            ".hidden_file",
+            "document.txt",
+            ".hidden_with_ext.txt",
+        ],
+    );
+
+    // 注意：
+    // - ".hidden_file" 以 '.' 开头，不被 --extension '' 匹配
+    // - "regular_file" 不包含 '.'，被匹配
+    // - TestEnv 自动创建的 symlink 也会被匹配（文件名 "symlink" 不包含 '.'）
+    te.assert_output(
+        &["--hidden", "--extension", ""],
+        "regular_file
+        symlink",
+    );
+
+    // 无扩展名文件和有扩展名的文件的并集
+    te.assert_output(
+        &["--hidden", "--extension", "", "--extension", "txt"],
+        ".hidden_with_ext.txt
+        document.txt
+        regular_file
+        symlink",
+    );
+}
+
+/// Test --extension '' special cases
+#[test]
+fn test_extension_no_extension_special_cases() {
+    // 测试特殊情况：文件名以 '.' 结尾（如 "foo."）
+    let te = TestEnv::new(
+        &[],
+        &["normal_file", "file_with_dot.", "has_ext.txt", ".hidden"],
+    );
+
+    // 注意：
+    // - ".hidden" 以 '.' 开头，不被 --extension '' 匹配
+    // - "file_with_dot." 以 '.' 结尾且不是以 '.' 开头，应该被匹配
+    // - "normal_file" 不包含 '.'，被匹配
+    // - TestEnv 自动创建的 symlink 也会被匹配
+    te.assert_output(
+        &["--hidden", "--extension", ""],
+        "file_with_dot.
+        normal_file
+        symlink",
+    );
+
+    // 验证 --extension '' 不匹配有扩展名的文件
+    te.assert_output(
+        &["--extension", "txt"],
+        "has_ext.txt",
+    );
+}
+
 /// Symlink as search directory
 #[test]
 fn test_symlink_as_root() {

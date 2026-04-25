@@ -10,6 +10,26 @@ use crate::filter::OwnerFilter;
 use crate::filter::{SizeFilter, TimeFilter};
 use crate::fmt::FormatTemplate;
 
+/// Extension filter that supports matching files with specific extensions
+/// or files without any extension.
+#[derive(Debug, Clone)]
+pub struct ExtensionFilter {
+    /// Whether to match files without any extension.
+    pub match_no_extension: bool,
+    /// RegexSet for matching specific extensions.
+    pub regex_set: Option<RegexSet>,
+}
+
+impl ExtensionFilter {
+    /// Create a new extension filter.
+    pub fn new(match_no_extension: bool, regex_set: Option<RegexSet>) -> Self {
+        Self {
+            match_no_extension,
+            regex_set,
+        }
+    }
+}
+
 /// Configuration options for *fd*.
 pub struct Config {
     /// Whether the search is case-sensitive or case-insensitive.
@@ -83,9 +103,8 @@ pub struct Config {
     pub file_types: Option<FileTypes>,
 
     /// The extension to search for. Only entries matching the extension will be included.
-    ///
-    /// The value (if present) will be a lowercase string without leading dots.
-    pub extensions: Option<RegexSet>,
+    pub extensions: Option<ExtensionFilter>,
+
 
     /// A format string to use to format results, similarly to exec
     pub format: Option<FormatTemplate>,
