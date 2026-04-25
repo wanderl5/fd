@@ -1499,15 +1499,14 @@ fn test_extension_no_extension() {
         &["a.foo", "aa", "one/b.foo", "one/bb", "one/two/three/d", "note.txt"],
     );
 
-    // 1. --extension '' 只返回无扩展名的普通文件（不包含目录）
-    // 注意：symlink 是测试环境自动创建的符号链接，指向 one/two 目录
-    // 符号链接本身的文件名 "symlink" 不包含 '.'，所以会被匹配
+    // 1. --extension '' 只返回无扩展名的普通文件
+    // 注意：仅指定无扩展名条件时，只返回普通文件（is_file）
+    // 排除：目录、符号链接
     te.assert_output(
         &["--extension", ""],
         "aa
         one/bb
-        one/two/three/d
-        symlink",
+        one/two/three/d",
     );
 
     // 2. --extension '.' 等同于 --extension ''
@@ -1515,31 +1514,33 @@ fn test_extension_no_extension() {
         &["--extension", "."],
         "aa
         one/bb
-        one/two/three/d
-        symlink",
+        one/two/three/d",
     );
 
     // 3. --extension '' --extension 'txt' 返回无扩展名文件和 .txt 文件的并集
+    // 注意：同时指定无扩展名和具体扩展名时，结果取并集
     te.assert_output(
         &["--extension", "", "--extension", "txt"],
         "aa
         note.txt
         one/bb
-        one/two/three/d
-        symlink",
+        one/two/three/d",
     );
 
     // 4. 目录不应被无扩展名条件命中
-    // 验证：同时指定 --type directory 和 --extension '' 应该返回空（因为目录没有扩展名的概念）
     te.assert_output(&["--type", "directory", "--extension", ""], "");
 
-    // 5. 与名称匹配组合
+    // 5. 符号链接不应被无扩展名条件命中
+    // 验证：同时指定 --type symlink 和 --extension '' 应该返回空
+    te.assert_output(&["--type", "symlink", "--extension", ""], "");
+
+    // 6. 与名称匹配组合
     te.assert_output(
         &["--extension", "", "a"],
         "aa",
     );
 
-    // 6. 与 --type file 组合（过滤掉符号链接）
+    // 7. 与 --type file 组合
     te.assert_output(
         &["--type", "file", "--extension", ""],
         "aa
@@ -1562,22 +1563,27 @@ fn test_extension_no_extension_hidden() {
     );
 
     // 注意：
-    // - ".hidden_file" 以 '.' 开头，不被 --extension '' 匹配
-    // - "regular_file" 不包含 '.'，被匹配
-    // - TestEnv 自动创建的 symlink 也会被匹配（文件名 "symlink" 不包含 '.'）
+    // - ".hidden_file" 的 extension() 返回 None → 无扩展名 → 应该被匹配
+    // - "regular_file" 的 extension() 返回 None → 无扩展名 → 应该被匹配
+    // - 测试环境自动创建的 ".fdignore" 和 ".gitignore" 也是无扩展名的隐藏文件
+    // - 符号链接（symlink）在仅指定无扩展名条件时被排除
     te.assert_output(
         &["--hidden", "--extension", ""],
-        "regular_file
-        symlink",
+        ".fdignore
+        .gitignore
+        .hidden_file
+        regular_file",
     );
 
     // 无扩展名文件和有扩展名的文件的并集
     te.assert_output(
         &["--hidden", "--extension", "", "--extension", "txt"],
-        ".hidden_with_ext.txt
+        ".fdignore
+        .gitignore
+        .hidden_file
+        .hidden_with_ext.txt
         document.txt
-        regular_file
-        symlink",
+        regular_file",
     );
 }
 
@@ -1591,21 +1597,213 @@ fn test_extension_no_extension_special_cases() {
     );
 
     // 注意：
-    // - ".hidden" 以 '.' 开头，不被 --extension '' 匹配
-    // - "file_with_dot." 以 '.' 结尾且不是以 '.' 开头，应该被匹配
-    // - "normal_file" 不包含 '.'，被匹配
-    // - TestEnv 自动创建的 symlink 也会被匹配
+    // - ".hidden" 的 extension() 返回 None → 无扩展名 → 应该被匹配
+    // - "file_with_dot." 的 extension() 返回 Some("") → 无扩展名 → 应该被匹配
+    // - "normal_file" 的 extension() 返回 None → 无扩展名 → 应该被匹配
+    // - 测试环境自动创建的 ".fdignore" 和 ".gitignore" 也是无扩展名的隐藏文件
+    // - 符号链接（symlink）在仅指定无扩展名条件时被排除
     te.assert_output(
         &["--hidden", "--extension", ""],
-        "file_with_dot.
-        normal_file
-        symlink",
+        ".fdignore
+        .gitignore
+        .hidden
+        file_with_dot.
+        normal_file",
     );
 
     // 验证 --extension '' 不匹配有扩展名的文件
     te.assert_output(
         &["--extension", "txt"],
         "has_ext.txt",
+    );
+}
+
+/// Test --extension '' with size filter
+#[test]
+fn test_extension_no_extension_with_size() {
+    let te = TestEnv::new(&[], &[]);
+    remove_symlink(te.test_root().join("symlink"));
+
+    // 创建无扩展名文件
+    create_file_with_size(te.test_root().join("small_no_ext"), 10);
+    create_file_with_size(te.test_root().join("large_no_ext"), 1000);
+    // 创建有扩展名文件
+    create_file_with_size(te.test_root().join("small.txt"), 20);
+    create_file_with_size(te.test_root().join("large.txt"), 2000);
+
+    // 无扩展名 + 大小大于 500 字节
+    te.assert_output(
+        &["--extension", "", "--size", "+500B"],
+        "large_no_ext",
+    );
+
+    // 无扩展名 + 大小小于 100 字节
+    te.assert_output(
+        &["--extension", "", "--size", "-100B"],
+        "small_no_ext",
+    );
+
+    // 无扩展名 OR .txt + 大小大于 500 字节
+    te.assert_output(
+        &["--extension", "", "--extension", "txt", "--size", "+500B"],
+        "large_no_ext
+        large.txt",
+    );
+
+    // 无扩展名 OR .txt + 大小小于 100 字节
+    te.assert_output(
+        &["--extension", "", "--extension", "txt", "--size", "-100B"],
+        "small.txt
+        small_no_ext",
+    );
+}
+
+/// Test --extension '' with time filter
+#[test]
+fn test_extension_no_extension_with_time() {
+    let te = TestEnv::new(&[], &[]);
+    remove_symlink(te.test_root().join("symlink"));
+
+    // 创建无扩展名文件
+    create_file_with_modified(te.test_root().join("recent_no_ext"), 60);  // 1 分钟前
+    create_file_with_modified(te.test_root().join("old_no_ext"), 60 * 60 * 24);  // 1 天前
+    // 创建有扩展名文件
+    create_file_with_modified(te.test_root().join("recent.txt"), 120);  // 2 分钟前
+    create_file_with_modified(te.test_root().join("old.txt"), 60 * 60 * 48);  // 2 天前
+
+    // 无扩展名 + 10 分钟内修改的文件
+    te.assert_output(
+        &["--extension", "", "--changed-within", "10min"],
+        "recent_no_ext",
+    );
+
+    // 无扩展名 + 2 小时前修改的文件
+    te.assert_output(
+        &["--extension", "", "--change-older-than", "2h"],
+        "old_no_ext",
+    );
+
+    // 无扩展名 OR .txt + 10 分钟内修改的文件
+    te.assert_output(
+        &["--extension", "", "--extension", "txt", "--changed-within", "10min"],
+        "recent.txt
+        recent_no_ext",
+    );
+
+    // 无扩展名 OR .txt + 2 小时前修改的文件
+    te.assert_output(
+        &["--extension", "", "--extension", "txt", "--change-older-than", "2h"],
+        "old.txt
+        old_no_ext",
+    );
+}
+
+/// Test --extension '' with hidden files (detailed tests)
+#[test]
+fn test_extension_no_extension_hidden_detailed() {
+    let te = TestEnv::new(
+        &[],
+        &[
+            "regular_file",           // 普通文件，无扩展名
+            ".bashrc",                // 隐藏文件，无扩展名
+            ".gitconfig",             // 隐藏文件，无扩展名
+            "document.txt",           // 普通文件，有扩展名
+            ".hidden_with_ext.txt",   // 隐藏文件，有扩展名
+        ],
+    );
+
+    // 不使用 --hidden 时，只匹配非隐藏的无扩展名文件
+    // 注意：.fdignore 和 .gitignore 是隐藏文件，不使用 --hidden 时不会被显示
+    te.assert_output(
+        &["--extension", ""],
+        "regular_file",
+    );
+
+    // 使用 --hidden 时，匹配所有无扩展名文件（包括隐藏文件）
+    // 注意：测试环境自动创建的 .fdignore 和 .gitignore 也是无扩展名的隐藏文件
+    te.assert_output(
+        &["--hidden", "--extension", ""],
+        ".bashrc
+        .fdignore
+        .gitconfig
+        .gitignore
+        regular_file",
+    );
+
+    // 使用 --hidden + --extension '' + 名称匹配
+    te.assert_output(
+        &["--hidden", "--extension", "", "git"],
+        ".gitconfig
+        .gitignore",
+    );
+
+    // 使用 --hidden + 无扩展名 OR .txt
+    te.assert_output(
+        &["--hidden", "--extension", "", "--extension", "txt"],
+        ".bashrc
+        .fdignore
+        .gitconfig
+        .gitignore
+        .hidden_with_ext.txt
+        document.txt
+        regular_file",
+    );
+
+    // 使用 --hidden + --type file + 无扩展名
+    te.assert_output(
+        &["--hidden", "--type", "file", "--extension", ""],
+        ".bashrc
+        .fdignore
+        .gitconfig
+        .gitignore
+        regular_file",
+    );
+}
+
+/// Test --extension '' with type filter combinations
+#[test]
+fn test_extension_no_extension_with_type() {
+    let te = TestEnv::new(
+        DEFAULT_DIRS,
+        &["a.foo", "aa", "one/b.foo", "one/bb", "one/two/three/d", "note.txt"],
+    );
+
+    // 仅指定无扩展名条件时，只返回普通文件
+    // 不返回：目录、符号链接
+    te.assert_output(
+        &["--extension", ""],
+        "aa
+        one/bb
+        one/two/three/d",
+    );
+
+    // 无扩展名 + --type file
+    te.assert_output(
+        &["--type", "file", "--extension", ""],
+        "aa
+        one/bb
+        one/two/three/d",
+    );
+
+    // 无扩展名 + --type directory（应该返回空）
+    te.assert_output(
+        &["--type", "directory", "--extension", ""],
+        "",
+    );
+
+    // 无扩展名 + --type symlink（应该返回空）
+    te.assert_output(
+        &["--type", "symlink", "--extension", ""],
+        "",
+    );
+
+    // 无扩展名 OR .txt + --type file
+    te.assert_output(
+        &["--type", "file", "--extension", "", "--extension", "txt"],
+        "aa
+        note.txt
+        one/bb
+        one/two/three/d",
     );
 }
 
