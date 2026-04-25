@@ -10,6 +10,9 @@ use std::sync::OnceLock;
 #[cfg(any(unix, target_os = "redox"))]
 use std::os::unix::fs::FileTypeExt;
 
+#[cfg(any(unix, target_os = "redox"))]
+extern crate libc;
+
 use aho_corasick::AhoCorasick;
 
 use self::input::{basename, dirname, remove_extension};
@@ -193,13 +196,22 @@ impl FormatTemplate {
         match path.metadata() {
             Ok(metadata) => match metadata.modified() {
                 Ok(time) => {
+                    // Use jiff to handle time formatting in local timezone
                     use jiff::{Timestamp, Zoned};
                     let zoned = Zoned::try_from(time).unwrap_or_default();
                     let timestamp: Timestamp = zoned.into();
                     let date_time_str = timestamp.to_string();
-                    // 移除时区信息，只保留 YYYY-MM-DDTHH:MM:SS 格式
-                    let local_format = date_time_str.split_once('+').unwrap_or((&date_time_str, "")).0;
-                    OsString::from(local_format)
+                    
+                    // Extract just the date and time part (YYYY-MM-DDTHH:MM:SS)
+                    // Handle different formats: with timezone offset or 'Z'
+                    let local_format = date_time_str.split_once(|c| c == '+' || c == '-').unwrap_or((&date_time_str, "")).0;
+                    let local_format = local_format.strip_suffix('Z').unwrap_or(local_format);
+                    
+                    // Ensure format is exactly YYYY-MM-DDTHH:MM:SS
+                    let mut parts = local_format.split('.');
+                    let main_part = parts.next().unwrap_or(local_format);
+                    
+                    OsString::from(main_part)
                 }
                 Err(_) => OsString::new(),
             },
