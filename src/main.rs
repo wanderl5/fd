@@ -344,13 +344,32 @@ fn construct_config(mut opts: Opts, pattern_regexps: &[String]) -> Result<Config
             .extensions
             .as_ref()
             .map(|exts| {
-                let patterns = exts
-                    .iter()
-                    .map(|e| e.trim_start_matches('.'))
-                    .map(|e| format!(r".\.{}$", regex::escape(e)));
-                RegexSetBuilder::new(patterns)
-                    .case_insensitive(true)
-                    .build()
+                let mut match_no_extension = false;
+                let mut ext_patterns = Vec::new();
+
+                for ext in exts {
+                    let trimmed = ext.trim_start_matches('.');
+                    if trimmed.is_empty() {
+                        match_no_extension = true;
+                    } else {
+                        ext_patterns.push(format!(r".\.{}$", regex::escape(trimmed)));
+                    }
+                }
+
+                let regex_set = if ext_patterns.is_empty() {
+                    None
+                } else {
+                    Some(
+                        RegexSetBuilder::new(ext_patterns)
+                            .case_insensitive(true)
+                            .build()?,
+                    )
+                };
+
+                Ok::<_, anyhow::Error>(crate::config::ExtensionFilter::new(
+                    match_no_extension,
+                    regex_set,
+                ))
             })
             .transpose()?,
         format: opts

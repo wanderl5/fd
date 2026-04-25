@@ -534,12 +534,41 @@ impl WorkerState {
                 }
 
                 // Filter out unwanted extensions.
-                if let Some(ref exts_regex) = config.extensions {
-                    if let Some(path_str) = entry_path.file_name() {
-                        if !exts_regex.is_match(&filesystem::osstr_to_bytes(path_str)) {
-                            return WalkState::Continue;
+                if let Some(ref ext_filter) = config.extensions {
+                    let file_type = entry.file_type();
+                    let is_file = file_type.map(|ft| ft.is_file()).unwrap_or(false);
+
+                    // 获取文件名
+                    let file_name = match entry_path.file_name() {
+                        Some(name) => name,
+                        None => return WalkState::Continue,
+                    };
+
+                    let file_name_bytes = filesystem::osstr_to_bytes(file_name);
+
+                    // 检查是否满足无扩展名条件
+                    // 基于 Path::extension() 方法：
+                    // - extension() 返回 None → 无扩展名（如 "aa"、".hidden"、"Makefile"）
+                    // - extension() 返回 Some("") → 无扩展名（如 "file."）
+                    // 无扩展名条件只匹配普通文件（is_file），排除目录和符号链接
+                    let matches_no_ext = if ext_filter.match_no_extension && is_file {
+                        match entry_path.extension() {
+                            None => true,  // 无扩展名
+                            Some(ext) => ext.is_empty(),  // 扩展名是空字符串（如 "file."）
                         }
                     } else {
+                        false
+                    };
+
+                    // 检查是否满足具体扩展名匹配
+                    let matches_specific_ext = ext_filter
+                        .regex_set
+                        .as_ref()
+                        .map(|regex| regex.is_match(&file_name_bytes))
+                        .unwrap_or(false);
+
+                    // 结果取 OR（任一满足即可）
+                    if !matches_no_ext && !matches_specific_ext {
                         return WalkState::Continue;
                     }
                 }
