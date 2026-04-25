@@ -1729,10 +1729,12 @@ fn format() {
 fn format_metadata() {
     let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
 
-    // Test size placeholder
-    let output = te.output(&["a.foo", "--format", "size={size}"]);
-    assert!(output.contains("size="));
-    assert!(!output.ends_with("size=\n")); // Should have a size value
+    // Test size placeholder with exact value
+    let output = te.assert_success_and_get_output(".", &["a.foo", "--format", "size={size}"]);
+    let output_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    assert!(output_str.starts_with("size="));
+    let size_str = output_str.trim_start_matches("size=").trim();
+    assert!(size_str.parse::<u64>().is_ok()); // Should be a valid number
 
     // Test type placeholder for file
     te.assert_output(
@@ -1746,16 +1748,53 @@ fn format_metadata() {
         "type=directory",
     );
 
-    // Test mtime placeholder
-    let output = te.output(&["a.foo", "--format", "mtime={mtime}"]);
-    assert!(output.contains("mtime="));
-    assert!(!output.ends_with("mtime=\n")); // Should have a time value
+    // Test mtime placeholder format
+    let output = te.assert_success_and_get_output(".", &["a.foo", "--format", "mtime={mtime}"]);
+    let output_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    assert!(output_str.starts_with("mtime="));
+    let mtime_str = output_str.trim_start_matches("mtime=").trim();
+    // Check if mtime is not empty and is a valid date/time string
+    assert!(!mtime_str.is_empty());
+    // Check if mtime contains expected components
+    assert!(mtime_str.contains('-'));
+    assert!(mtime_str.contains('T'));
+    assert!(mtime_str.contains(':'));
 
     // Test all metadata placeholders together
-    let output = te.output(&["a.foo", "--format", "size={size}, type={type}, mtime={mtime}"]);
-    assert!(output.contains("size="));
-    assert!(output.contains("type=file"));
-    assert!(output.contains("mtime="));
+    let output = te.assert_success_and_get_output(".", &["a.foo", "--format", "size={size}, type={type}, mtime={mtime}"]);
+    let output_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    assert!(output_str.contains("size="));
+    assert!(output_str.contains("type=file"));
+    assert!(output_str.contains("mtime="));
+}
+
+#[test]
+fn format_metadata_symlink() {
+    let te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+    
+    // Test type placeholder for symlink
+    te.assert_output(
+        &["symlink", "--format", "type={type}"],
+        "type=symlink",
+    );
+}
+
+#[test]
+fn format_metadata_no_metadata() {
+    let mut te = TestEnv::new(DEFAULT_DIRS, DEFAULT_FILES);
+    
+    // Create a broken symlink (no metadata)
+    let _broken_link = te.create_broken_symlink("broken_link").unwrap();
+    
+    // Test size placeholder for broken symlink (should be empty)
+    let output = te.assert_success_and_get_output(".", &["broken_link", "--format", "size={size}"]);
+    let output_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    assert_eq!(output_str, "size=");
+    
+    // Test mtime placeholder for broken symlink (should be empty)
+    let output = te.assert_success_and_get_output(".", &["broken_link", "--format", "mtime={mtime}"]);
+    let output_str = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    assert_eq!(output_str, "mtime=");
 }
 
 /// Shell script execution (--exec)

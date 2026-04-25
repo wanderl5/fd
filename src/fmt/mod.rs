@@ -3,10 +3,12 @@ mod input;
 use std::borrow::Cow;
 use std::ffi::{OsStr, OsString};
 use std::fmt::{self, Display, Formatter};
-use std::fs::{FileType, Metadata};
+use std::fs::FileType;
 use std::path::{Component, Path, Prefix};
 use std::sync::OnceLock;
-use std::time::SystemTime;
+
+#[cfg(any(unix, target_os = "redox"))]
+use std::os::unix::fs::FileTypeExt;
 
 use aho_corasick::AhoCorasick;
 
@@ -42,8 +44,7 @@ impl Display for Token {
             Token::Mtime => f.write_str("{mtime}")?,
             Token::Text(ref string) => f.write_str(string)?,
         }
-        Ok(
-    )
+        Ok(())
     }
 }
 
@@ -193,9 +194,12 @@ impl FormatTemplate {
             Ok(metadata) => match metadata.modified() {
                 Ok(time) => {
                     use jiff::{Timestamp, Zoned};
-                    let zoned = Zoned::from(time);
+                    let zoned = Zoned::try_from(time).unwrap_or_default();
                     let timestamp: Timestamp = zoned.into();
-                    OsString::from(timestamp.to_string())
+                    let date_time_str = timestamp.to_string();
+                    // 移除时区信息，只保留 YYYY-MM-DDTHH:MM:SS 格式
+                    let local_format = date_time_str.split_once('+').unwrap_or((&date_time_str, "")).0;
+                    OsString::from(local_format)
                 }
                 Err(_) => OsString::new(),
             },
@@ -390,13 +394,13 @@ mod fmt_tests {
         assert!(expanded.contains("noExt=a/folder/file"));
         assert!(expanded.contains("basenameNoExt=file"));
         assert!(expanded.contains("size="));
-        assert!(expanded.contains("type=file"));
+        // For non-existent paths, type will be "unknown"
+        assert!(expanded.contains("type=unknown"));
         assert!(expanded.contains("mtime="));
     }
 
     #[test]
     fn test_metadata_placeholders() {
-        use Token::*;
 
         // Test size placeholder
         let size_templ = FormatTemplate::parse("size={size}");
