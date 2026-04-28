@@ -2223,6 +2223,8 @@ fn test_size() {
     create_file_with_size(te.test_root().join("30_bytes.foo"), 30);
     create_file_with_size(te.test_root().join("3_kilobytes.foo"), 3 * 1000);
     create_file_with_size(te.test_root().join("4_kibibytes.foo"), 4 * 1024);
+    create_file_with_size(te.test_root().join("2_megabytes.foo"), 2 * 1_000_000);
+    create_file_with_size(te.test_root().join("2_mebibytes.foo"), 2 * 1_048_576);
 
     // Zero and non-zero sized files.
     te.assert_output(
@@ -2231,7 +2233,9 @@ fn test_size() {
         11_bytes.foo
         30_bytes.foo
         3_kilobytes.foo
-        4_kibibytes.foo",
+        4_kibibytes.foo
+        2_megabytes.foo
+        2_mebibytes.foo",
     );
 
     // Zero sized files.
@@ -2246,7 +2250,9 @@ fn test_size() {
         "11_bytes.foo
         30_bytes.foo
         3_kilobytes.foo
-        4_kibibytes.foo",
+        4_kibibytes.foo
+        2_megabytes.foo
+        2_mebibytes.foo",
     );
 
     // Files with 2 bytes or less.
@@ -2291,14 +2297,28 @@ fn test_size() {
     te.assert_output(&["", "--size", "+4ki", "--size", "-4ki"], "4_kibibytes.foo");
     te.assert_output(&["", "--size", "4ki"], "4_kibibytes.foo");
 
-    // Test case-insensitive unit parsing
-    te.assert_output(&["", "--size", "+1KB"], "3_kilobytes.foo\n4_kibibytes.foo");
-    te.assert_output(&["", "--size", "+1kb"], "3_kilobytes.foo\n4_kibibytes.foo");
-    te.assert_output(&["", "--size", "+1kB"], "3_kilobytes.foo\n4_kibibytes.foo");
-    te.assert_output(&["", "--size", "+1Ki"], "3_kilobytes.foo\n4_kibibytes.foo");
-    te.assert_output(&["", "--size", "+1KI"], "3_kilobytes.foo\n4_kibibytes.foo");
-    te.assert_output(&["", "--size", "+1KiB"], "3_kilobytes.foo\n4_kibibytes.foo");
-    te.assert_output(&["", "--size", "+1kIB"], "3_kilobytes.foo\n4_kibibytes.foo");
+    // Test case-insensitive unit parsing for KB/kb/kB
+    te.assert_output(&["", "--size", "+1KB"], "3_kilobytes.foo\n4_kibibytes.foo\n2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1kb"], "3_kilobytes.foo\n4_kibibytes.foo\n2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1kB"], "3_kilobytes.foo\n4_kibibytes.foo\n2_megabytes.foo\n2_mebibytes.foo");
+
+    // Test case-insensitive unit parsing for Ki/KI/KiB/kIB
+    te.assert_output(&["", "--size", "+1Ki"], "3_kilobytes.foo\n4_kibibytes.foo\n2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1KI"], "3_kilobytes.foo\n4_kibibytes.foo\n2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1KiB"], "3_kilobytes.foo\n4_kibibytes.foo\n2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1kIB"], "3_kilobytes.foo\n4_kibibytes.foo\n2_megabytes.foo\n2_mebibytes.foo");
+
+    // Test case-insensitive unit parsing for MB/Mb/mB - THESE ARE THE KEY USER SCENARIOS
+    te.assert_output(&["", "--size", "+1MB"], "2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1Mb"], "2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1mB"], "2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1mb"], "2_megabytes.foo\n2_mebibytes.foo");
+
+    // Test case-insensitive unit parsing for Mi/MI/MiB/mIB
+    te.assert_output(&["", "--size", "+1Mi"], "2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1MI"], "2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1MiB"], "2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size", "+1mIB"], "2_megabytes.foo\n2_mebibytes.foo");
 
     // Test exact size matching with different cases
     te.assert_output(&["", "--size", "30B"], "30_bytes.foo");
@@ -2313,6 +2333,40 @@ fn test_size() {
     // Test negative size constraints with different cases
     te.assert_output(&["", "--size", "-1K"], "0_bytes.foo\n11_bytes.foo\n30_bytes.foo");
     te.assert_output(&["", "--size", "-1Ki"], "0_bytes.foo\n11_bytes.foo\n30_bytes.foo");
+
+    // Test short option -S with case-insensitive units
+    te.assert_output(&["", "-S", "+1KB"], "3_kilobytes.foo\n4_kibibytes.foo\n2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "-S", "+1Mb"], "2_megabytes.foo\n2_mebibytes.foo");
+
+    // Test --size=value syntax with case-insensitive units
+    te.assert_output(&["", "--size=+1KB"], "3_kilobytes.foo\n4_kibibytes.foo\n2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--size=+1MB"], "2_megabytes.foo\n2_mebibytes.foo");
+
+    // Test size filtering combined with pattern
+    te.assert_output(&["megabytes", "--size", "+1MB"], "2_megabytes.foo");
+    te.assert_output(&["megabytes", "--size", "+1Mb"], "2_megabytes.foo");
+
+    // Test size filtering combined with extension filter
+    te.assert_output(&["", "--extension", "foo", "--size", "+1MB"], "2_megabytes.foo\n2_mebibytes.foo");
+    te.assert_output(&["", "--extension", "foo", "--size", "+1Mb"], "2_megabytes.foo\n2_mebibytes.foo");
+
+    // Test invalid size constraints - should fail with error
+    te.assert_failure_with_error(
+        &["", "--size", "+10kabc"],
+        "error: invalid value '+10kabc' for '--size <size>': '+10kabc' is not a valid size constraint. See 'fd --help'.\n\nFor more information, try '--help'.",
+    );
+    te.assert_failure_with_error(
+        &["", "--size", "+1Xb"],
+        "error: invalid value '+1Xb' for '--size <size>': '+1Xb' is not a valid size constraint. See 'fd --help'.\n\nFor more information, try '--help'.",
+    );
+    te.assert_failure_with_error(
+        &["", "-S", "+1.5k"],
+        "error: invalid value '+1.5k' for '--size <size>': '+1.5k' is not a valid size constraint. See 'fd --help'.\n\nFor more information, try '--help'.",
+    );
+    te.assert_failure_with_error(
+        &["", "--size", "+1ib"],
+        "error: invalid value '+1ib' for '--size <size>': '+1ib' is not a valid size constraint. See 'fd --help'.\n\nFor more information, try '--help'.",
+    );
 }
 
 #[cfg(test)]
