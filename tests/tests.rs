@@ -2290,6 +2290,29 @@ fn test_size() {
     // Files with size equal 4 kibibytes.
     te.assert_output(&["", "--size", "+4ki", "--size", "-4ki"], "4_kibibytes.foo");
     te.assert_output(&["", "--size", "4ki"], "4_kibibytes.foo");
+
+    // Test case-insensitive unit parsing
+    te.assert_output(&["", "--size", "+1KB"], "3_kilobytes.foo\n4_kibibytes.foo");
+    te.assert_output(&["", "--size", "+1kb"], "3_kilobytes.foo\n4_kibibytes.foo");
+    te.assert_output(&["", "--size", "+1kB"], "3_kilobytes.foo\n4_kibibytes.foo");
+    te.assert_output(&["", "--size", "+1Ki"], "3_kilobytes.foo\n4_kibibytes.foo");
+    te.assert_output(&["", "--size", "+1KI"], "3_kilobytes.foo\n4_kibibytes.foo");
+    te.assert_output(&["", "--size", "+1KiB"], "3_kilobytes.foo\n4_kibibytes.foo");
+    te.assert_output(&["", "--size", "+1kIB"], "3_kilobytes.foo\n4_kibibytes.foo");
+
+    // Test exact size matching with different cases
+    te.assert_output(&["", "--size", "30B"], "30_bytes.foo");
+    te.assert_output(&["", "--size", "30b"], "30_bytes.foo");
+
+    // Test multiple size constraints with mixed cases
+    te.assert_output(
+        &["", "--size", "+3k", "--size", "-4KI"],
+        "3_kilobytes.foo\n4_kibibytes.foo",
+    );
+
+    // Test negative size constraints with different cases
+    te.assert_output(&["", "--size", "-1K"], "0_bytes.foo\n11_bytes.foo\n30_bytes.foo");
+    te.assert_output(&["", "--size", "-1Ki"], "0_bytes.foo\n11_bytes.foo\n30_bytes.foo");
 }
 
 #[cfg(test)]
